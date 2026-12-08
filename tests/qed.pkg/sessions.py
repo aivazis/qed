@@ -7,7 +7,7 @@
 
 """
 A stand-in for the AWS sessions of an S3 archive, whose S3 client gives answers set in advance, so
-the drivers can expire and renew credentials without reaching AWS
+the drivers can expire and refresh credentials without reaching AWS
 """
 
 # externals
