@@ -6,16 +6,13 @@
 
 
 """
-Stand-ins for the AWS sessions of an S3 archive, whose S3 clients give answers set in advance, so
+A stand-in for the AWS sessions of an S3 archive, whose S3 client gives answers set in advance, so
 the drivers can expire and renew credentials without reaching AWS
 """
 
 # externals
 import boto3
 import botocore.stub
-
-# support
-import qed
 
 
 class Session:
@@ -107,33 +104,6 @@ class Session:
         self.stubber = botocore.stub.Stubber(self.s3)
         # from now on
         self.stubber.activate()
-        # all done
-        return
-
-
-class Archive(qed.archives.s3, family="tests.archives.s3.sessions"):
-    """
-    An S3 archive that opens the sessions it is given, in order, and none once they run out
-    """
-
-    # interface
-    def session(self):
-        """
-        Open my next session, unless i have one already
-        """
-        # if i have none
-        if self._session is None:
-            # take the next one, or none when they have run out
-            self._session = self.sessions.pop(0) if self.sessions else None
-        # hand it off
-        return self._session
-
-    # metamethods
-    def __init__(self, sessions: list, **kwds):
-        # chain up
-        super().__init__(**kwds)
-        # the sessions to open, in order
-        self.sessions = list(sessions)
         # all done
         return
 
