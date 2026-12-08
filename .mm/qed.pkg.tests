@@ -10,6 +10,11 @@ qed.pkg.tests.stem := qed.pkg
 # depends on
 qed.pkg.tests.prerequisites := qed.pkg qed.ext
 
+# the stand-ins for the sessions of the S3 archives are a module the drivers import, not a driver
+qed.pkg.tests.drivers.exclude += sessions.py
+# and importing it leaves its compiled form behind
+tests.qed.pkg.clean += __pycache__
+
 # the CEOS driver writes its own image files, and the flat references it compares them to
 tests.qed.pkg.ceos.clean := \
     ceos_alos.dat ceos_sgf.dat ceos_asf.dat ceos_real.dat ceos_bsq.dat ceos_bil.dat \
