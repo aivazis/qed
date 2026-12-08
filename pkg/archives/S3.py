@@ -45,14 +45,14 @@ class S3(Archive, family="qed.archives.s3"):
         document space
         """
         # get my root, mounting my filesystem on first contact
-        root = self.fs if self.fs is not None else self.mount()
+        root = self.filesystem()
         # normalize the {uri}, until the primitives does this automatically
         uri.address = qed.primitives.path(uri.address)
         # project the request
         projection = uri.address.relativeTo(root.uri.address)
         # ask for the folder at {uri}
         folder = root[projection]
-        # look down one level, renewing my session if its credentials have expired
+        # look down one level, letting go of my session if its credentials have expired
         self.attempt(request=lambda: folder.discover(levels=1))
         # make a pile of files
         files = [
@@ -89,16 +89,10 @@ class S3(Archive, family="qed.archives.s3"):
 
     def credentials(self):
         """
-        Generate the credentials necessary to access my contents; they are checked first, so a
-        reader that opens a product with them gets keys that are still good, and my session is
-        renewed when they have expired
+        Generate the credentials necessary to access my contents
         """
         # prime by chaining up
         credentials = super().credentials()
-        # if the credentials of my session have expired
-        if self.expired():
-            # renew it
-            self.renew()
         # get my session
         session = self.session()
         # we need the region
@@ -120,8 +114,8 @@ class S3(Archive, family="qed.archives.s3"):
         """
         Mount the filesystem over my bucket, listing its top level
         """
-        # build the filesystem over my session, and take a look at the top, over a renewed
-        # session if the credentials of this one have expired
+        # build the filesystem over my session, and take a look at the top, letting go of my
+        # session if its credentials have expired
         fs = self.attempt(
             request=lambda: qed.filesystem.s3(root=self.uri, session=self.session()).discover(
                 levels=1
@@ -146,7 +140,8 @@ class S3(Archive, family="qed.archives.s3"):
 
     def session(self):
         """
-        Build the AWS session that grants access to my bucket, on first request
+        Build the AWS session that grants access to my bucket, on first request and on the first
+        request after i let go of one whose credentials expired
         """
         # if i have one already
         if self._session is not None:
@@ -172,26 +167,30 @@ class S3(Archive, family="qed.archives.s3"):
         # and hand it off
         return session
 
-    def renew(self):
+    def filesystem(self):
         """
-        Replace my session with one that reads the credentials of my profile again, e.g. after
-        the user has renewed them, and grant my filesystem access through it
+        Hand off the filesystem over my bucket, mounting it on first contact; it lists through
+        my current session, which may be a new one if the credentials of the old one expired,
+        and keeps what it has listed
         """
-        # forget the session i have
-        self._session = None
-        # make a new one
+        # if i have not mounted it yet
+        if self.fs is None:
+            # do it now, over my session
+            return self.mount()
+        # otherwise, get my session
         session = self.session()
-        # if my filesystem is mounted
-        if self.fs is not None:
-            # it lists through the new session from now on, and keeps what it has listed
+        # if my filesystem lists through another one
+        if self.fs.session is not session:
+            # switch it over
             self.fs.session = session
-        # hand off the new session
-        return session
+        # and hand it off
+        return self.fs
 
     def attempt(self, request):
         """
         Carry out {request}; if it is refused because the credentials of my session have
-        expired, renew my session and carry it out once more, letting a second refusal stand
+        expired, the refusal stands, and i let go of my session, so the next request opens one
+        with whatever credentials there are by then
         """
         # attempt to
         try:
@@ -199,35 +198,10 @@ class S3(Archive, family="qed.archives.s3"):
             return request()
         # if the credentials have expired
         except qed.filesystem.exceptions.ExpiredCredentialsError:
-            # renew my session
-            self.renew()
-        # and try once more
-        return request()
-
-    def expired(self) -> bool:
-        """
-        Check whether the credentials of my session have expired; a check that cannot reach S3
-        says nothing about them, so they are taken to be good
-        """
-        # get the package that reports the failures to reach S3, which is only needed once an
-        # archive in a bucket is used
-        import botocore.exceptions
-
-        # the filesystem over my bucket: the one i mounted, or one made just to ask, which lists
-        # nothing
-        fs = (
-            self.fs
-            if self.fs is not None
-            else qed.filesystem.s3(root=self.uri, session=self.session())
-        )
-        # attempt to
-        try:
-            # ask S3 whether it accepts my credentials
-            return fs.expired()
-        # if S3 could not be reached
-        except botocore.exceptions.BotoCoreError:
-            # the credentials are not known to have expired
-            return False
+            # let go of my session
+            self._session = None
+            # and let the refusal stand
+            raise
 
     def reconfigure(self, **kwds):
         """
