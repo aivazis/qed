@@ -52,8 +52,8 @@ class S3(Archive, family="qed.archives.s3"):
         projection = uri.address.relativeTo(root.uri.address)
         # ask for the folder at {uri}
         folder = root[projection]
-        # look down one level
-        folder.discover(levels=1)
+        # look down one level, renewing my session if its credentials have expired
+        self.attempt(request=lambda: folder.discover(levels=1))
         # make a pile of files
         files = [
             (name, node.uri, node.isFolder)
@@ -89,10 +89,16 @@ class S3(Archive, family="qed.archives.s3"):
 
     def credentials(self):
         """
-        Generate the credentials necessary to access my contents
+        Generate the credentials necessary to access my contents; they are checked first, so a
+        reader that opens a product with them gets keys that are still good, and my session is
+        renewed when they have expired
         """
         # prime by chaining up
         credentials = super().credentials()
+        # if the credentials of my session have expired
+        if self.expired():
+            # renew it
+            self.renew()
         # get my session
         session = self.session()
         # we need the region
@@ -114,8 +120,13 @@ class S3(Archive, family="qed.archives.s3"):
         """
         Mount the filesystem over my bucket, listing its top level
         """
-        # build the filesystem over my session, and take a look at the top
-        fs = qed.filesystem.s3(root=self.uri, session=self.session()).discover(levels=1)
+        # build the filesystem over my session, and take a look at the top, over a renewed
+        # session if the credentials of this one have expired
+        fs = self.attempt(
+            request=lambda: qed.filesystem.s3(root=self.uri, session=self.session()).discover(
+                levels=1
+            )
+        )
         # attach it
         self.fs = fs
 
@@ -160,6 +171,63 @@ class S3(Archive, family="qed.archives.s3"):
         self._session = session
         # and hand it off
         return session
+
+    def renew(self):
+        """
+        Replace my session with one that reads the credentials of my profile again, e.g. after
+        the user has renewed them, and grant my filesystem access through it
+        """
+        # forget the session i have
+        self._session = None
+        # make a new one
+        session = self.session()
+        # if my filesystem is mounted
+        if self.fs is not None:
+            # it lists through the new session from now on, and keeps what it has listed
+            self.fs.session = session
+        # hand off the new session
+        return session
+
+    def attempt(self, request):
+        """
+        Carry out {request}; if it is refused because the credentials of my session have
+        expired, renew my session and carry it out once more, letting a second refusal stand
+        """
+        # attempt to
+        try:
+            # carry out the request
+            return request()
+        # if the credentials have expired
+        except qed.filesystem.exceptions.ExpiredCredentialsError:
+            # renew my session
+            self.renew()
+        # and try once more
+        return request()
+
+    def expired(self) -> bool:
+        """
+        Check whether the credentials of my session have expired; a check that cannot reach S3
+        says nothing about them, so they are taken to be good
+        """
+        # get the package that reports the failures to reach S3, which is only needed once an
+        # archive in a bucket is used
+        import botocore.exceptions
+
+        # the filesystem over my bucket: the one i mounted, or one made just to ask, which lists
+        # nothing
+        fs = (
+            self.fs
+            if self.fs is not None
+            else qed.filesystem.s3(root=self.uri, session=self.session())
+        )
+        # attempt to
+        try:
+            # ask S3 whether it accepts my credentials
+            return fs.expired()
+        # if S3 could not be reached
+        except botocore.exceptions.BotoCoreError:
+            # the credentials are not known to have expired
+            return False
 
     def reconfigure(self, **kwds):
         """
