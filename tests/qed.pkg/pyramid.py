@@ -465,9 +465,11 @@ assert (
 # the default workspace is the current directory
 assert str(workspace.path) == "."
 # its cache of pyramids is in there
-assert str(workspace.cache(name="pyramids")) == "./.qed/pyramids"
-# and so is the home of this pyramid
-assert str(pyramid.home).startswith("./.qed/pyramids/")
+cache = workspace.cache(name="pyramids")
+# in the folder of the caches
+assert cache == workspace.path / ".qed" / "pyramids", cache
+# and so is the home of this pyramid, which is a path within it
+assert len(pyramid.home.relativeTo(cache)) > 0, pyramid.home
 # nothing was built there, so the cache is empty
 assert os.listdir("./.qed/pyramids") == []
 
